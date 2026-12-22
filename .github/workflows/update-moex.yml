@@ -1,0 +1,37 @@
+name: Update IMOEX2 evening close
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 22:00 UTC Mon-Fri = 03:00 Chelyabinsk Tue-Sat (UTC+5)
+    - cron: "0 22 * * 1-5"
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Fetch and validate MOEX evening close
+        run: python src/fetch_imoex2.py
+
+      - name: Publish latest.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add latest.json
+          if git diff --cached --quiet; then
+            echo "No changes to publish."
+          else
+            git commit -m "Update IMOEX2 evening close"
+            git push
+          fi
