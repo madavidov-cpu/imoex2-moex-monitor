@@ -3,7 +3,6 @@ name: Update IMOEX2 evening close
 on:
   workflow_dispatch:
   schedule:
-    # 22:00 UTC Mon-Fri = 03:00 Chelyabinsk Tue-Sat (UTC+5)
     - cron: "0 22 * * 1-5"
 
 permissions:
@@ -21,15 +20,9 @@ jobs:
         with:
           python-version: "3.12"
 
-      -name: Install certificate bundle
-      run: python -m pip install --upgrade certifi
-      
-      - name: Update CA certificates
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ca-certificates
-          sudo update-ca-certificates
-      
+      - name: Install certificate bundle
+        run: python -m pip install --upgrade certifi
+
       - name: Fetch and validate MOEX evening close
         run: python src/fetch_imoex2.py
 
