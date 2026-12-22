@@ -20,17 +20,28 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install certificate bundle
+      - name: Install certifi
         run: python -m pip install --upgrade certifi
 
-      - name: Diagnose MOEX TLS certificate
+      - name: Add official Russian Trusted Root CA
+        shell: bash
         run: |
-          echo "=== CURL TLS CHECK ==="
-          curl -Iv --connect-timeout 20 https://iss.moex.com/iss/history/engines/stock/markets/index/sessions/2/securities/IMOEX2.json 2>&1 | tail -n 35 || true
-          echo "=== OPENSSL CERTIFICATE CHAIN ==="
-          echo | openssl s_client -connect iss.moex.com:443 -servername iss.moex.com -showcerts 2>&1 | grep -E "depth=|subject=|issuer=|verify error|Verify return code" || true
-          echo "=== PYTHON CERTIFICATE PATHS ==="
-          python -c "import ssl; print(ssl.get_default_verify_paths())"
+          set -euo pipefail
+          CERT_FILE="$RUNNER_TEMP/russian_trusted_root_ca_pem.crt"
+          curl --fail --silent --show-error --location \
+            "https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt" \
+            --output "$CERT_FILE"
+
+          echo "=== Verify downloaded certificate identity ==="
+          openssl x509 -in "$CERT_FILE" -noout -subject -issuer
+          openssl x509 -in "$CERT_FILE" -noout -ext basicConstraints | grep -q "CA:TRUE"
+
+          SUBJECT="$(openssl x509 -in "$CERT_FILE" -noout -subject)"
+          echo "$SUBJECT" | grep -q "Russian Trusted Root CA"
+
+          CERTIFI_BUNDLE="$(python -c 'import certifi; print(certifi.where())')"
+          cat "$CERT_FILE" >> "$CERTIFI_BUNDLE"
+          echo "Official Russian Trusted Root CA appended to certifi bundle."
 
       - name: Fetch and validate MOEX evening close
         run: python src/fetch_imoex2.py
