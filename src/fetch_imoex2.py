@@ -1,90 +1,166 @@
 #!/usr/bin/env python3
-"""Fetch and validate the latest IMOEX2 evening-session close from MOEX ISS."""
+"""Fetch the latest IMOEX2 evening-session close from MOEX ISS."""
+
 import json
 import os
+import ssl
 import sys
-from datetime import datetime, timezone
+import tempfile
+from datetime import date, datetime, timedelta, timezone
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen import ssl import certifi
+from urllib.request import Request, urlopen
 
-BASE = "https://iss.moex.com/iss/history/engines/stock/markets/index/sessions/2/securities/IMOEX2.json"
+import certifi
 
-def rows_from(block):
-    if not isinstance(block, dict):
-        return []
-    cols = block.get("columns", [])
-    data = block.get("data", [])
-    return [dict(zip(cols, row)) for row in data]
+MOEX_ISS_URL = (
+    "https://iss.moex.com/iss/history/engines/stock/markets/"
+    "index/sessions/2/securities/IMOEX2.json"
+)
+OUTPUT_FILE = "latest.json"
+LOOKBACK_DAYS = 21
 
-def main():
-    params = urlencode({
-        "iss.meta": "off",
-        "iss.only": "history,securities",
-        "history.columns": "SECID,TRADEDATE,CLOSE,BOARDID",
-        " сорт": "0",
-    })
-    # Request a bounded recent window; holidays/weekends are naturally skipped.
-    from datetime import date, timedelta
-    params = urlencode({
-        "iss.meta": "off",
-        "history.columns": "SECID,TRADEDATE,CLOSE,BOARDID",
-        "from": (date.today() - timedelta(days=14)).isoformat(),
-        "till": date.today().isoformat(),
-    })
-    url = BASE + "?" + params
-    req = Request(url, headers={"User-Agent": "imoex2-evening-monitor/1.0"})
-    context = 
-    ssl.create_default_context(cafile=certifi.where())
-    with urlopen(req, timeout=25, context=context) as response:
-        payload = json.loads(response.read().decode("utf-8"))
 
-    rows = rows_from(payload.get("history"))
-    valid = []
-    for row in rows:
+def decode_table(payload, table_name):
+    """Convert an MOEX ISS table into a list of dictionaries."""
+    table = payload.get(table_name)
+    if not isinstance(table, dict):
+        raise RuntimeError(f"MOEX ISS response has no valid '{table_name}' table.")
+
+    columns = table.get("columns")
+    rows = table.get("data")
+    if not isinstance(columns, list) or not isinstance(rows, list):
+        raise RuntimeError(f"MOEX ISS '{table_name}' table has an unexpected format.")
+
+    return [dict(zip(columns, row)) for row in rows]
+
+
+def fetch_history():
+    """Fetch recent history from the endpoint explicitly selecting session 2."""
+    today_utc = datetime.now(timezone.utc).date()
+    start_date = today_utc - timedelta(days=LOOKBACK_DAYS)
+    params = urlencode(
+        {
+            "iss.meta": "off",
+            "history.columns": "SECID,TRADEDATE,CLOSE,BOARDID",
+            "from": start_date.isoformat(),
+            "till": today_utc.isoformat(),
+        }
+    )
+    request_url = f"{MOEX_ISS_URL}?{params}"
+    request = Request(
+        request_url,
+        headers={
+            "User-Agent": "imoex2-evening-session-monitor/1.0",
+            "Accept": "application/json",
+        },
+    )
+
+    # Certificate verification stays enabled; use the maintained certifi CA bundle.
+    ssl_context = ssl.create_default_context(cafile=certifi.where())
+    try:
+        with urlopen(request, timeout=30, context=ssl_context) as response:
+            raw_data = response.read()
+    except HTTPError as exc:
+        raise RuntimeError(f"MOEX ISS returned HTTP {exc.code}: {exc.reason}") from exc
+    except URLError as exc:
+        raise RuntimeError(f"Could not connect to MOEX ISS: {exc.reason}") from exc
+    except ssl.SSLError as exc:
+        raise RuntimeError(f"TLS certificate validation failed: {exc}") from exc
+    except TimeoutError as exc:
+        raise RuntimeError("Connection to MOEX ISS timed out.") from exc
+
+    try:
+        payload = json.loads(raw_data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError("MOEX ISS did not return valid UTF-8 JSON.") from exc
+
+    return request_url, payload
+
+
+def select_latest_close(payload):
+    """Validate returned IMOEX2 rows and select the latest available date."""
+    valid_rows = []
+    for row in decode_table(payload, "history"):
         if row.get("SECID") != "IMOEX2":
             continue
-        close = row.get("CLOSE")
+
         trade_date = row.get("TRADEDATE")
-        if close in (None, "") or not trade_date:
+        close_raw = row.get("CLOSE")
+        if not trade_date or close_raw in (None, ""):
             continue
+
         try:
-            close_value = float(close)
-            datetime.strptime(trade_date, "%Y-%m-%d")
+            parsed_date = date.fromisoformat(str(trade_date))
+            close_value = float(close_raw)
         except (TypeError, ValueError):
             continue
-        valid.append((trade_date, close_value, row.get("BOARDID")))
 
-    if not valid:
-        raise RuntimeError("MOEX ISS returned no valid IMOEX2 history close in the requested date range.")
+        if close_value <= 0:
+            continue
 
-    # Endpoint path explicitly selects sessions/2; select the latest dated row.
-    trade_date, close_value, board_id = sorted(valid, key=lambda x: x[0])[-1]
+        valid_rows.append(
+            {
+                "trade_date": parsed_date,
+                "close": close_value,
+                "board_id": row.get("BOARDID"),
+            }
+        )
+
+    if not valid_rows:
+        raise RuntimeError(
+            "No valid IMOEX2 closing value was returned by the session-2 endpoint "
+            f"within the last {LOOKBACK_DAYS} days."
+        )
+
+    return max(valid_rows, key=lambda item: item["trade_date"])
+
+
+def write_result(result):
+    """Write latest.json atomically to avoid leaving a partial file."""
+    directory = os.path.dirname(os.path.abspath(OUTPUT_FILE))
+    fd, temporary_path = tempfile.mkstemp(
+        prefix="latest-", suffix=".json", dir=directory
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            json.dump(result, file, ensure_ascii=False, indent=2)
+            file.write("\n")
+        os.replace(temporary_path, OUTPUT_FILE)
+    except Exception:
+        try:
+            os.unlink(temporary_path)
+        except OSError:
+            pass
+        raise
+
+
+def main():
+    request_url, payload = fetch_history()
+    latest = select_latest_close(payload)
     result = {
         "instrument": "IMOEX2",
-        "trade_date": trade_date,
-        "close": close_value,
+        "trade_date": latest["trade_date"].isoformat(),
+        "close": latest["close"],
         "session": 2,
         "session_description": "evening",
-        "source": url,
-        "board_id": board_id,
+        "source": request_url,
+        "board_id": latest["board_id"],
         "retrieved_at_utc": datetime.now(timezone.utc).isoformat(),
         "validation": {
             "secid": "IMOEX2",
-            "endpoint_session": 2,
-            "close_is_numeric": True,
-            "trade_date_is_valid": True
-        }
+            "endpoint_path_selects_session": 2,
+            "trade_date_valid": True,
+            "close_numeric_and_positive": True,
+        },
     }
-
-    out = "latest.json"
-    with open(out, "w", encoding="utf-8") as f:
-        json.dump(result, f, ensure_ascii=False, indent=2)
-        f.write("\n")
+    write_result(result)
     print(json.dumps(result, ensure_ascii=False, indent=2))
+
 
 if __name__ == "__main__":
     try:
         main()
-    except Exception as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+    except Exception as error:
+        print(f"ERROR: {error}", file=sys.stderr)
         sys.exit(1)
