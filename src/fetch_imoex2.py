@@ -5,7 +5,7 @@ import os
 import sys
 from datetime import datetime, timezone
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import Request, urlopen import ssl import certifi
 
 BASE = "https://iss.moex.com/iss/history/engines/stock/markets/index/sessions/2/securities/IMOEX2.json"
 
@@ -33,7 +33,9 @@ def main():
     })
     url = BASE + "?" + params
     req = Request(url, headers={"User-Agent": "imoex2-evening-monitor/1.0"})
-    with urlopen(req, timeout=25) as response:
+    context = 
+    ssl.create_default_context(cafile=certifi.where())
+    with urlopen(req, timeout=25, context=context) as response:
         payload = json.loads(response.read().decode("utf-8"))
 
     rows = rows_from(payload.get("history"))
