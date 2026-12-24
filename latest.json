@@ -1,12 +1,12 @@
 {
   "instrument": "IMOEX2",
-  "trade_date": "2026-12-23",
-  "close": 2192.48,
+  "trade_date": "2026-12-24",
+  "close": 2177.26,
   "session": 2,
   "session_description": "evening",
-  "source": "https://iss.moex.com/iss/history/engines/stock/markets/index/sessions/2/securities/IMOEX2.json?iss.meta=off&history.columns=SECID%2CTRADEDATE%2CCLOSE%2CBOARDID&from=2026-12-02&till=2026-12-23",
+  "source": "https://iss.moex.com/iss/history/engines/stock/markets/index/sessions/2/securities/IMOEX2.json?iss.meta=off&history.columns=SECID%2CTRADEDATE%2CCLOSE%2CBOARDID&from=2026-12-03&till=2026-12-24",
   "board_id": "SNDX",
-  "retrieved_at_utc": "2026-12-23T22:35:01.417720+00:00",
+  "retrieved_at_utc": "2026-12-24T22:34:21.090536+00:00",
   "validation": {
     "secid": "IMOEX2",
     "endpoint_path_selects_session": 2,
