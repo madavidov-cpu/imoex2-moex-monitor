@@ -6,6 +6,7 @@ import os
 import ssl
 import sys
 import tempfile
+import time
 from datetime import date, datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -56,19 +57,55 @@ def fetch_history():
         },
     )
 
-    # Certificate verification stays enabled; use the maintained certifi CA bundle.
+        # Certificate verification stays enabled; use the maintained certifi CA bundle.
     ssl_context = ssl.create_default_context(cafile=certifi.where())
-    try:
-        with urlopen(request, timeout=30, context=ssl_context) as response:
-            raw_data = response.read()
-    except HTTPError as exc:
-        raise RuntimeError(f"MOEX ISS returned HTTP {exc.code}: {exc.reason}") from exc
-    except URLError as exc:
-        raise RuntimeError(f"Could not connect to MOEX ISS: {exc.reason}") from exc
-    except ssl.SSLError as exc:
-        raise RuntimeError(f"TLS certificate validation failed: {exc}") from exc
-    except TimeoutError as exc:
-        raise RuntimeError("Connection to MOEX ISS timed out.") from exc
+
+    max_attempts = 5
+    retry_delays = (10, 20, 40, 60)
+
+    for attempt in range(1, max_attempts + 1):
+        try:
+            with urlopen(request, timeout=60, context=ssl_context) as response:
+                raw_data = response.read()
+            break
+
+        except HTTPError as exc:
+            if 500 <= exc.code < 600 and attempt < max_attempts:
+                delay = retry_delays[attempt - 1]
+                print(
+                    f"MOEX ISS returned HTTP {exc.code}. "
+                    f"Retrying in {delay} seconds "
+                    f"(attempt {attempt}/{max_attempts})...",
+                    file=sys.stderr,
+                )
+                time.sleep(delay)
+                continue
+
+            raise RuntimeError(
+                f"MOEX ISS returned HTTP {exc.code}: {exc.reason}"
+            ) from exc
+
+        except ssl.SSLError as exc:
+            raise RuntimeError(
+                f"TLS certificate validation failed: {exc}"
+            ) from exc
+
+        except (URLError, TimeoutError) as exc:
+            if attempt == max_attempts:
+                reason = exc.reason if isinstance(exc, URLError) else exc
+                raise RuntimeError(
+                    f"Could not connect to MOEX ISS after "
+                    f"{max_attempts} attempts: {reason}"
+                ) from exc
+
+            delay = retry_delays[attempt - 1]
+            print(
+                f"MOEX ISS connection failed: {exc}. "
+                f"Retrying in {delay} seconds "
+                f"(attempt {attempt}/{max_attempts})...",
+                file=sys.stderr,
+            )
+            time.sleep(delay)
 
     try:
         payload = json.loads(raw_data.decode("utf-8"))
