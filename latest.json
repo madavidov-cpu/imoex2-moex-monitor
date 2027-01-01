@@ -4,9 +4,9 @@
   "close": 2181.17,
   "session": 2,
   "session_description": "evening",
-  "source": "https://iss.moex.com/iss/history/engines/stock/markets/index/sessions/2/securities/IMOEX2.json?iss.meta=off&history.columns=SECID%2CTRADEDATE%2CCLOSE%2CBOARDID&from=2026-12-10&till=2026-12-31",
+  "source": "https://iss.moex.com/iss/history/engines/stock/markets/index/sessions/2/securities/IMOEX2.json?iss.meta=off&history.columns=SECID%2CTRADEDATE%2CCLOSE%2CBOARDID&from=2026-12-11&till=2027-01-01",
   "board_id": "SNDX",
-  "retrieved_at_utc": "2026-12-31T22:33:06.976866+00:00",
+  "retrieved_at_utc": "2027-01-01T22:30:15.769772+00:00",
   "validation": {
     "secid": "IMOEX2",
     "endpoint_path_selects_session": 2,
